@@ -54,6 +54,11 @@ const palettes: Record<string, string[]> = {
   columns: ["columnCount", "gap"],
   spacer: ["height"],
   section: ["background", "padding", "columns"],
+  hero: ["title", "subtitle", "buttonText"],
+  product_grid: ["title", "columnCount"],
+  pricing: ["title", "price", "description"],
+  testimonial: ["quote", "name", "role"],
+  custom_html: ["html"],
 };
 
 const defaultProps: Record<string, Record<string, unknown>> = {
@@ -64,7 +69,21 @@ const defaultProps: Record<string, Record<string, unknown>> = {
   columns: { columnCount: 2, gap: 24 },
   spacer: { height: 48 },
   section: { background: "#ffffff", padding: 32, columns: 1 },
+  hero: { title: "Make room for what matters.", subtitle: "Thoughtful essentials for everyday life.", buttonText: "Explore the collection" },
+  product_grid: { title: "Bestsellers", columnCount: 3 },
+  pricing: { title: "The complete set", price: "$48", description: "Everything you need, made to last." },
+  testimonial: { quote: "The little details make all the difference. I use mine every day.", name: "Taylor Morgan", role: "Verified customer" },
+  custom_html: { html: "<div>Your custom content</div>" },
 };
+
+const starterWidgets = [
+  { widget_key: "hero", name: "Hero" },
+  { widget_key: "heading", name: "Heading" },
+  { widget_key: "product_grid", name: "Product Grid" },
+  { widget_key: "pricing", name: "Pricing" },
+  { widget_key: "testimonial", name: "Testimonial" },
+  { widget_key: "custom_html", name: "Custom HTML" },
+];
 
 function makeNode(type: string): WidgetNode {
   return {
@@ -88,23 +107,50 @@ export default function VisualBuilder() {
   const [regions, setRegions] = useState<Region[]>([]);
   const [panel, setPanel] = useState<"structure" | "theme" | "regions">("structure");
   const [message, setMessage] = useState("");
+  const [offlinePreview, setOfflinePreview] = useState(false);
   const [history, setHistory] = useState<Layout[]>([]);
   const [future, setFuture] = useState<Layout[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    const fetchBuilderData = async <T,>(path: string): Promise<T> => {
+      const response = await fetch(path);
+      if (!response.ok) {
+        throw new Error(`Builder request failed (${response.status}).`);
+      }
+      return response.json() as Promise<T>;
+    };
+
     void Promise.all([
-      fetch("/api/builder/widgets").then((r) => r.json()) as Promise<{ widgets: Widget[] }>,
-      fetch("/api/builder/pages").then((r) => r.json()) as Promise<{ pages: Page[] }>,
-      fetch("/api/builder/theme").then((r) => r.json()) as Promise<{ theme: Record<string, unknown> }>,
-      fetch("/api/builder/regions").then((r) => r.json()) as Promise<{ regions: Region[] }>,
+      fetchBuilderData<{ widgets: Widget[] }>("/api/builder/widgets"),
+      fetchBuilderData<{ pages: Page[] }>("/api/builder/pages"),
+      fetchBuilderData<{ theme: Record<string, unknown> }>("/api/builder/theme"),
+      fetchBuilderData<{ regions: Region[] }>("/api/builder/regions"),
     ]).then(([widgetData, pageData, themeData, regionData]) => {
       setWidgets(widgetData.widgets);
       setTheme(themeData.theme);
       setRegions(regionData.regions);
       setPages(pageData.pages);
       if (pageData.pages[0]) setActivePage(pageData.pages[0]);
-    }).catch(() => setMessage("Unable to load builder data."));
+    }).catch((error: unknown) => {
+      const demoPage: Page = {
+        id: "nexora-demo-home",
+        slug: "home",
+        locale: "en",
+        title: "Home page",
+        status: "draft",
+        draft_layout: {
+          version: 1,
+          children: [makeNode("hero"), makeNode("product_grid")],
+        },
+        published_layout: null,
+      };
+      setOfflinePreview(true);
+      setPages([demoPage]);
+      setActivePage(demoPage);
+      const reason = error instanceof Error ? error.message : "Builder API is unavailable.";
+      setMessage(`${reason} Showing a local preview; changes are kept in this session.`);
+    });
   }, []);
 
   const selected = useMemo(() => {
@@ -183,6 +229,10 @@ export default function VisualBuilder() {
 
   async function savePage() {
     if (!activePage) return;
+    if (offlinePreview) {
+      setMessage("Preview changes applied.");
+      return;
+    }
     setMessage("Saving...");
     const response = await fetch(`/api/builder/pages/${activePage.id}`, {
       method: "PUT",
@@ -208,6 +258,10 @@ export default function VisualBuilder() {
 
   async function publishPage() {
     if (!activePage) return;
+    if (offlinePreview) {
+      setMessage("Page published in preview.");
+      return;
+    }
     await savePage();
     const response = await fetch(`/api/builder/pages/${activePage.id}/publish`, { method: "POST" });
     if (response.ok) {
@@ -231,6 +285,21 @@ export default function VisualBuilder() {
   }, [activePage?.draft_layout]);
 
   async function createPage() {
+    if (offlinePreview) {
+      const page: Page = {
+        id: crypto.randomUUID(),
+        slug: `page-${Date.now().toString(36)}`,
+        locale: "en",
+        title: "Untitled page",
+        status: "draft",
+        draft_layout: { version: 1, children: [] },
+        published_layout: null,
+      };
+      setPages((items) => [page, ...items]);
+      setActivePage(page);
+      setSelectedId(null);
+      return;
+    }
     const response = await fetch("/api/builder/pages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -286,12 +355,17 @@ export default function VisualBuilder() {
   }
 
   const canvasWidth = device === "desktop" ? "100%" : device === "tablet" ? "768px" : "375px";
+  const availableWidgets = [
+    ...starterWidgets.map((widget) => ({ id: null, ...widget, configuration_schema: {}, renderer: widget.widget_key, status: "active" })),
+    ...widgets.filter((widget) => !starterWidgets.some((starter) => starter.widget_key === widget.widget_key)),
+  ];
 
   return (
     <main className="builder-shell">
       <header className="builder-topbar">
-        <strong>Nexora Builder</strong>
+        <a className="builder-brand" href="/dashboard"><span className="builder-brand-mark">n</span><span>Nexora <i>/</i> Builder</span></a>
         <div className="builder-actions">
+          <a className="builder-back" href="/dashboard">Dashboard</a>
           <button type="button" onClick={undo} disabled={!history.length}>Undo</button>
           <button type="button" onClick={redo} disabled={!future.length}>Redo</button>
           <button type="button" onClick={() => void savePage()}>Save</button>
@@ -334,7 +408,7 @@ export default function VisualBuilder() {
               )}
               <h2>Widgets</h2>
               <div className="widget-palette">
-                {(widgets.length ? widgets : Object.keys(defaultProps).map((key) => ({ id: null, widget_key: key, name: key, configuration_schema: {}, renderer: key, status: "active" }))).map((widget) => (
+                {availableWidgets.map((widget) => (
                   <button
                     type="button"
                     key={widget.widget_key}
@@ -454,36 +528,44 @@ export default function VisualBuilder() {
       </div>
 
       <style jsx>{`
-        .builder-shell { min-height: 100vh; background: #eef2f7; color: #111827; font-family: Inter, system-ui, sans-serif; }
-        .builder-topbar { height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; background: #111827; color: white; }
+        .builder-shell { min-height: 100vh; background: #f3f4f9; color: #23243a; font-family: "DM Sans", Inter, system-ui, sans-serif; }
+        .builder-topbar { height: 62px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 18px; background: #fff; border-bottom: 1px solid #e6e7ef; }
+        .builder-brand { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 700; text-decoration: none; color: #26253c; white-space: nowrap; }
+        .builder-brand i { padding: 0 5px; color: #b6b5c5; font-style: normal; font-weight: 400; }
+        .builder-brand-mark { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 8px; background: #7658e8; color: white; font: 800 17px Manrope, sans-serif; }
         .builder-actions { display: flex; gap: 8px; }
-        .builder-actions button, .builder-sidebar button, .builder-inspector button { border: 1px solid #cbd5e1; background: white; border-radius: 6px; padding: 7px 10px; cursor: pointer; }
-        .builder-actions .primary { background: #2563eb; color: white; border-color: #2563eb; }
-        .builder-status { position: fixed; z-index: 20; top: 68px; left: 50%; transform: translateX(-50%); background: #111827; color: white; border-radius: 999px; padding: 8px 14px; }
-        .builder-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr) 280px; height: calc(100vh - 56px); }
-        .builder-sidebar, .builder-inspector { background: white; overflow-y: auto; border-right: 1px solid #dbe2ea; padding: 12px; }
-        .builder-inspector { border-right: 0; border-left: 1px solid #dbe2ea; }
-        .builder-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 12px; }
-        .builder-tabs button.active { background: #1d4ed8; color: white; }
+        .builder-actions button, .builder-sidebar button, .builder-inspector button, .builder-back { border: 1px solid #e4e5ee; background: white; border-radius: 7px; padding: 8px 11px; cursor: pointer; font-size: 11px; font-weight: 600; color: #595a70; text-decoration: none; }
+        .builder-actions button:disabled { opacity: .45; cursor: not-allowed; }
+        .builder-actions .primary { background: #7658e8; color: white; border-color: #7658e8; }
+        .builder-status { position: fixed; z-index: 20; top: 72px; left: 50%; transform: translateX(-50%); background: #25243b; color: white; border-radius: 999px; padding: 9px 15px; box-shadow: 0 6px 18px #25243b33; font-size: 12px; }
+        .builder-layout { display: grid; grid-template-columns: 252px minmax(0, 1fr) 274px; height: calc(100vh - 62px); }
+        .builder-sidebar, .builder-inspector { background: #fff; overflow-y: auto; border-right: 1px solid #e6e7ef; padding: 15px; }
+        .builder-inspector { border-right: 0; border-left: 1px solid #e6e7ef; }
+        .builder-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 18px; border-radius: 8px; background: #f5f5f9; padding: 4px; }
+        .builder-tabs button { padding: 7px 4px; border: 0; background: transparent; color: #85869a; font-size: 10px; }
+        .builder-tabs button.active { background: #fff; color: #7256dd; box-shadow: 0 1px 5px #24234214; }
         .panel-heading { display: flex; justify-content: space-between; align-items: center; }
         .panel-heading h2 { margin: 0; }
-        .builder-sidebar h2, .builder-inspector h2 { font-size: 14px; margin: 14px 0 8px; }
-        .builder-sidebar label, .builder-inspector label { display: grid; gap: 5px; margin: 9px 0; font-size: 12px; }
-        input, select, textarea { width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 5px; padding: 7px; }
-        textarea { min-height: 120px; font-family: monospace; }
+        .builder-sidebar h2, .builder-inspector h2 { color: #34354d; font: 700 12px Manrope, sans-serif; margin: 15px 0 9px; }
+        .builder-sidebar label, .builder-inspector label { display: grid; gap: 6px; margin: 11px 0; color: #6f7085; font-size: 10px; font-weight: 600; }
+        .builder-sidebar input, .builder-sidebar select, .builder-sidebar textarea, .builder-inspector input, .builder-inspector select { width: 100%; box-sizing: border-box; border: 1px solid #e4e5ee; border-radius: 7px; padding: 8px; color: #36374e; background: #fff; font-size: 11px; }
+        .builder-sidebar textarea { min-height: 120px; font-family: monospace; }
         .widget-palette { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-        .widget-palette button { min-height: 58px; }
-        .builder-canvas-section { min-width: 0; overflow: hidden; }
-        .device-toolbar { height: 48px; display: flex; justify-content: center; gap: 5px; align-items: center; border-bottom: 1px solid #dbe2ea; }
-        .device-toolbar button.active { background: #1d4ed8; color: white; }
-        .builder-canvas-scroll { height: calc(100% - 48px); overflow: auto; padding: 24px; box-sizing: border-box; }
-        .builder-canvas { min-height: calc(100% - 48px); margin: 0 auto; border: 1px solid #cbd5e1; box-shadow: 0 12px 32px rgba(15,23,42,.12); transition: width .18s ease; }
-        .builder-empty { min-height: 280px; display: grid; place-items: center; color: #64748b; border: 2px dashed #cbd5e1; margin: 16px; }
-        fieldset { border: 1px solid #dbe2ea; border-radius: 8px; margin: 10px 0; }
-        legend { font-size: 12px; }
-        .danger { color: #b91c1c; margin-top: 12px; }
-        @media (max-width: 1100px) { .builder-layout { grid-template-columns: 220px minmax(0,1fr) 240px; } }
-        @media (max-width: 760px) { .builder-layout { grid-template-columns: 1fr; height: auto; } .builder-sidebar, .builder-inspector { max-height: none; } .builder-canvas-scroll { min-height: 500px; } }
+        .widget-palette button { min-height: 54px; display: grid; place-items: center; border-color: #e8e8f0; border-radius: 8px; color: #55566d; font-size: 10px; transition: border-color .15s, background .15s; }
+        .widget-palette button:hover { border-color: #b8aafd; background: #fbfaff; color: #7256dd; }
+        .builder-canvas-section { min-width: 0; overflow: hidden; background: #f3f4f9; }
+        .device-toolbar { height: 49px; display: flex; justify-content: center; gap: 5px; align-items: center; border-bottom: 1px solid #e6e7ef; background: #fff; }
+        .device-toolbar button { min-width: 73px; border: 0; border-radius: 6px; padding: 7px 10px; background: transparent; color: #85869a; cursor: pointer; font-size: 10px; text-transform: capitalize; }
+        .device-toolbar button.active { background: #f0edff; color: #7256dd; font-weight: 700; }
+        .builder-canvas-scroll { height: calc(100% - 49px); overflow: auto; padding: 24px; box-sizing: border-box; }
+        .builder-canvas { min-height: calc(100% - 48px); margin: 0 auto; border: 1px solid #e1e2eb; border-radius: 3px; box-shadow: 0 14px 35px rgba(38,35,72,.12); transition: width .18s ease; }
+        .builder-empty { min-height: 280px; display: grid; place-items: center; color: #85869a; border: 1px dashed #cbcbd9; border-radius: 8px; margin: 16px; font-size: 12px; }
+        fieldset { border: 1px solid #e4e5ee; border-radius: 8px; margin: 10px 0; }
+        legend { color: #77788d; font-size: 10px; }
+        .danger { color: #b94a51 !important; margin-top: 12px; }
+        @media (max-width: 1050px) { .builder-layout { grid-template-columns: 225px minmax(0,1fr) 230px; } }
+        @media (max-width: 760px) { .builder-topbar { height: auto; min-height: 58px; padding: 9px 12px; flex-wrap: wrap; }.builder-actions { gap: 5px; }.builder-actions button, .builder-back { padding: 7px 8px; font-size: 10px; }.builder-layout { grid-template-columns: 1fr; height: auto; }.builder-sidebar { max-height: none; }.builder-inspector { max-height: 320px; border-top: 1px solid #e6e7ef; border-left: 0; }.builder-canvas-section { min-height: 510px; }.builder-canvas-scroll { min-height: 460px; padding: 15px; } }
+        @media (max-width: 420px) { .builder-brand > span:last-child { display: none; }.builder-actions { width: 100%; justify-content: space-between; }.builder-back { margin-right: auto; }.device-toolbar button { min-width: 65px; } }
       `}</style>
     </main>
   );
@@ -494,12 +576,32 @@ function WidgetRenderer({ node, selected, onSelect }: { node: WidgetNode; select
   const align = getText(props.align, "left");
   const binding = getText(props.binding);
   const style: CSSProperties = {
-    border: selected ? "2px solid #2563eb" : "1px solid transparent",
+    border: selected ? "2px solid #8065e9" : "1px solid transparent",
+    borderRadius: "8px",
     margin: "8px",
-    padding: "8px",
+    padding: "10px",
     cursor: "pointer",
   };
 
+  if (node.type === "hero") return (
+    <section style={{ ...style, minHeight: 240, display: "grid", alignContent: "center", justifyItems: "start", gap: 12, padding: 32, color: "#29233d", background: "linear-gradient(120deg, #f3efff, #f9f6f0)" }} onClick={onSelect}>
+      <span style={{ color: "#7658e8", fontSize: 10, fontWeight: 700, letterSpacing: 1.2 }}>MADE FOR YOUR EVERYDAY</span>
+      <strong style={{ maxWidth: 420, fontSize: 30, lineHeight: 1.15 }}>{getText(props.title, "A beautiful new collection")}</strong>
+      <span style={{ color: "#777487", fontSize: 13 }}>{getText(props.subtitle, "Thoughtful details. Made to last.")}</span>
+      <button type="button" style={{ border: 0, borderRadius: 6, padding: "10px 14px", background: "#7658e8", color: "white" }}>{getText(props.buttonText, "Shop the collection")}</button>
+    </section>
+  );
+  if (node.type === "product_grid") return (
+    <section style={{ ...style, padding: 18 }} onClick={onSelect}>
+      <h2 style={{ margin: "0 0 14px", fontSize: 20 }}>{getText(props.title, "Bestsellers")}</h2>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.max(1, Number(props.columnCount ?? 3))}, minmax(0, 1fr))`, gap: 12 }}>
+        {["Everyday Tote", "Studio Bottle", "Weekend Bundle"].map((item, index) => <div key={item}><div style={{ aspectRatio: "1 / .86", display: "grid", placeItems: "center", borderRadius: 7, background: ["#eee8df", "#e7edf1", "#efe8e4"][index], color: "#8b8178", fontSize: 24 }}>◇</div><strong style={{ display: "block", marginTop: 8, fontSize: 12 }}>{item}</strong><span style={{ color: "#777", fontSize: 11 }}>${[64, 26, 118][index]}.00</span></div>)}
+      </div>
+    </section>
+  );
+  if (node.type === "pricing") return <section style={{ ...style, maxWidth: 340, margin: "24px auto", padding: 24, textAlign: "center", borderColor: "#e8e5f1", boxShadow: "0 10px 30px #342b5110" }} onClick={onSelect}><h3>{getText(props.title, "The complete set")}</h3><strong style={{ display: "block", margin: "12px 0", color: "#7658e8", fontSize: 30 }}>{getText(props.price, "$48")}</strong><p style={{ color: "#777", fontSize: 12 }}>{getText(props.description, "Everything you need, made to last.")}</p><button type="button">Choose this plan</button></section>;
+  if (node.type === "testimonial") return <blockquote style={{ ...style, maxWidth: 540, margin: "20px auto", padding: 24, background: "#faf9ff", textAlign: "center" }} onClick={onSelect}><span style={{ color: "#9b84ef", fontSize: 25 }}>“</span><p style={{ fontSize: 16, lineHeight: 1.6 }}>{getText(props.quote, "The little details make all the difference.")}</p><strong style={{ fontSize: 12 }}>{getText(props.name, "Taylor Morgan")}</strong><footer style={{ marginTop: 4, color: "#777", fontSize: 10 }}>{getText(props.role, "Verified customer")}</footer></blockquote>;
+  if (node.type === "custom_html") return <pre style={{ ...style, overflow: "auto", padding: 14, color: "#53546a", background: "#f7f7fa", fontSize: 11, whiteSpace: "pre-wrap" }} onClick={onSelect}>{getText(props.html, "<div>Your custom content</div>")}</pre>;
   if (node.type === "heading") return <h2 style={{ ...style, textAlign: align as "left" | "center" | "right" }} onClick={onSelect}>{binding ? `{{${binding}}}` : getText(props.text, "Heading")}</h2>;
   if (node.type === "text") return <p style={{ ...style, textAlign: align as "left" | "center" | "right" }} onClick={onSelect}>{binding ? `{{${binding}}}` : getText(props.text, "Text")}</p>;
   if (node.type === "button") return <div style={{ ...style, textAlign: align as "left" | "center" | "right" }} onClick={onSelect}><button type="button">{binding ? `{{${binding}}}` : getText(props.text, "Button")}</button></div>;

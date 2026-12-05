@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import SignOutButton from "@/components/SignOutButton";
+import DashboardOverview from "@/components/DashboardOverview";
+
+export const dynamic = "force-dynamic";
 
 type SessionResponse = {
   user: { id: string; email: string; display_name: string };
@@ -11,9 +13,11 @@ type TenantResponse = {
   tenant: { id: string; name: string; slug: string; status: string };
 };
 
-export const dynamic = "force-dynamic";
-
 export default async function DashboardPage() {
+  if (process.env.NODE_ENV === "development") {
+    return <DashboardOverview />;
+  }
+
   const token = (await cookies()).get("nexora_session")?.value;
   if (!token) redirect("/login");
 
@@ -31,37 +35,5 @@ export default async function DashboardPage() {
 
   const session = (await sessionResponse.json()) as SessionResponse;
   const { tenant } = (await tenantResponse.json()) as TenantResponse;
-
-  return (
-    <main>
-      <h1>{tenant.name}</h1>
-      <p>Workspace: {tenant.slug}</p>
-      <p>Signed in as {session.user.display_name} ({session.user.email})</p>
-      <SignOutButton />
-      <p>
-        <a href="/dashboard/builder">Open Visual Page Builder</a>
-      </p>
-      <p>
-        <a href="/dashboard/store">Open Commerce Administration</a>
-      </p>
-      <p>
-        <a href="/dashboard/cms">Open Content Management</a>
-      </p>
-      <p>
-        <a href="/dashboard/media">Open Media Library</a>
-      </p>
-      <p>
-        <a href="/dashboard/seo">Open SEO & AI Optimization</a>
-      </p>
-      <p>
-        <a href="/dashboard/ai-builder">Open AI Website Builder</a>
-      </p>
-      <p>
-        <a href="/dashboard/plugins">Open Plugin & Extension Manager</a>
-      </p>
-      <p>
-        <a href="/dashboard/seo">Open SEO & AI Optimization</a>
-      </p>
-    </main>
-  );
+  return <DashboardOverview workspaceName={tenant.name || session.user.display_name} />;
 }

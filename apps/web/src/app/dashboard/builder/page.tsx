@@ -5,7 +5,9 @@ import VisualBuilder from "@/components/VisualBuilder";
 export const dynamic = "force-dynamic";
 
 export default async function BuilderPage() {
-  const token = (await cookies()).get("nexora_session")?.value;
-  if (!token) redirect("/login");
+  if (process.env.NODE_ENV !== "development") {
+    const token = (await cookies()).get("nexora_session")?.value;
+    if (!token) redirect("/login");
+  }
   return <VisualBuilder />;
 }
