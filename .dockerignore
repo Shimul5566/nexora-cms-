@@ -1,0 +1,8 @@
+.git
+.env
+**/node_modules
+**/.next
+**/dist
+apps/api/vendor
+apps/api/storage/logs
+coverage
